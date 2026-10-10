@@ -45,12 +45,14 @@ ehthumbs.db
 
 # Runtime temporary and log files
 *.tmp
-*.log
-*.jsonl
-results/*.log
-results/*.jsonl
-results/*.json
-!results/.gitkeep
+*.log.tmp
+experiments/suite_results/*/state_journal.log
+experiments/suite_results/*/synced_state.log
 
-# Cutoff 3 advanced scaling and RL work (saved locally)
-cutoff3_advanced/
+# Keep results artifacts and sample evaluation files
+!results/.gitkeep
+!results/*.png
+!results/*.pdf
+!results/complete_experimental_results.json
+!results/state_journal.log
+!results/sync_log.jsonl

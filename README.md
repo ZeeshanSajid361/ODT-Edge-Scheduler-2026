@@ -1,197 +1,178 @@
-# Cloud Computing Research Project
+# Operational Digital Twin (ODT) Adaptive Synchronization Study
 
-This repository contains the code, Kubernetes manifests, and reproduction steps for an empirical investigation into fault-tolerant edge-state synchronization using k3d, Docker Desktop, and Chaos Mesh.
+This repository contains the full source code, testbed manifests, automated experiment harness, simulation framework, and reproduction artifacts for the research paper:
 
-## Project Goal
+> **Telemetry-Driven Adaptive Synchronization for Operational Digital Twins in Edge–Cloud Continua: A Constrained Optimization Approach to Resource-Aware State Fidelity**  
+> *Hanzlah Mehmood CH, Zeeshan Sajid, Basharat Hussain*  
+> Group G14, FAST-NUCES Islamabad, Pakistan.
 
-The project compares static synchronization policies against a telemetry-driven adaptive scheduler to minimize replica state loss under periodic node crash failures while controlling synchronization overhead.
+---
 
-## Experimental Arms
+## 📌 Project Overview
 
-To rigorously evaluate adaptive synchronization against both conservative and aggressive static intervals under identical runtime conditions, three experimental arms are evaluated:
+Operational Digital Twins (ODTs) deployed at the network edge as high-availability standbys must continuously replicate primary state. However, synchronization creates an inherent trade-off:
+- **Replicating too frequently** drains edge CPU and uplink bandwidth, degrading the primary application.
+- **Replicating too infrequently** widens the unreplicated state window, leading to severe data loss when stochastic pod, process, or node failures occur.
 
-1. **Arm 1 (Static 30 s Baseline)**: Fixed 30-second interval (`baseline-deploy.yaml`, `SYNC_MODE="static"`, `STATIC_INTERVAL="30"`).
-2. **Arm 2 (Static 0.5 s Best-Static Baseline)**: Fixed 0.5-second interval (`static-0.5-deploy.yaml`, `SYNC_MODE="static"`, `STATIC_INTERVAL="0.5"`).
-3. **Arm 3 (Telemetry-Driven Adaptive Scheduler)**: Dynamically adjusted interval using the square-root optimization law (`adaptive_deploy.yaml`, `SYNC_MODE="adaptive"`).
+This project treats the synchronization interval $\Delta$ as the decision variable of a constrained optimization problem. We derive the closed-form stationary square-root law:
 
-All arms execute identical Python synchronization logic with atomic file swaps (`os.replace`) and structured sync logging (`sync_log.jsonl`).
+$$\Delta^{\star} = \sqrt{\frac{2 \cdot W_1 \cdot \kappa}{W_2 \cdot \lambda \cdot r}}$$
 
-## Included Files
+and deploy a telemetry-driven adaptive controller that observes real-time state generation rates $r$, applies Exponentially Weighted Moving Average (EWMA) smoothing, and snaps to an operational action ladder $\mathcal{A} = \{0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0\}\text{ s}$.
 
-- `app_fixed.py` — State generator that resumes sequence numbering from journal tail across restarts, timestamps all records, and supports configurable non-stationary workload profiles (`steady`, `burst`, `ramp`).
-- `adaptive_sync_fixed.py` — Synchronization agent supporting both adaptive (square-root law) and static modes, rate smoothing (EWMA), restart detection, atomic file updates, paper action ladder, and per-sync logging.
-- `analyze_loss.py` — Metric analysis tool that detects pod-kill fault events from journal timestamp gaps, calculating generated, lost, and percentage data loss per kill, along with median and Interquartile Range (IQR).
-- `baseline-deploy.yaml` — Deployment manifest for Arm 1 (Static 30 s).
-- `static-0.5-deploy.yaml` — Deployment manifest for Arm 2 (Static 0.5 s best-static).
-- `adaptive_deploy.yaml` — Deployment manifest for Arm 3 (Adaptive controller).
-- `fault-injection.yaml` — Chaos Mesh schedule injecting pod-kill failures every 120 seconds.
-- `requirements.txt` — Python runtime requirements (Python 3.9+ standard library only).
-- `LICENSE` — MIT License.
-- `app.py`, `sync.sh`, `adaptive_sync.py` — Original reference implementations.
+---
 
-## Verification Results
+## 📊 Summary of Experimental Results
 
-| Configuration | Sync Interval | Data Loss (Single Sample) | Loss Distribution Across Kills |
-| --- | --- | --- | --- |
-| Static Baseline | 30 s fixed | 14.77% | High variance across 30 s cycle |
-| Static Best-Static | 0.5 s fixed | ~0.60% | Consistent low staleness |
-| Adaptive Scheduler | 0.05 s–5.0 s dynamic | 0.83% (down to 0.56% under burst) | Low staleness, adapted overhead |
+### 1. Primary Failover State Loss Comparison
+
+| Configuration / Arm | Workload Profile | Sync Interval | Failover Loss (Single-Shot) | Multi-Kill Loss (Median [IQR]) | Sync CPU (% Core) | Recovery Latency |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: |
+| **Static Baseline (B0)** | Steady (100 u/s) | 30.0 s fixed | 14.77% | 50.14% [49.66, 50.59]% | 0.013% | 3.14 s |
+| **Best-Static Baseline (B2)** | Burst (100/1000 u/s) | 0.50 s fixed | ~0.60% | 0.13% [0.10, 0.17]% | 1.13% | 3.11 s |
+| **Proposed Adaptive (Steady)** | Steady (100 u/s) | 0.50 s settled | 0.83% | 0.69% [0.60, 0.78]% | 0.29% | 3.07 s |
+| **Proposed Adaptive (Burst)** | Burst (100/1000 u/s) | 0.10–0.50 s dynamic | 0.56% | **0.07%** [0.05, 0.10]% | 3.10% | 3.06 s |
+
+- **Relative Loss Reduction vs B0**: 94.4% (single-shot steady) up to **99.5%** (multi-kill burst).
+- **Statistically Significant Improvement vs B2**: Paired Wilcoxon signed-rank test $W=0, p=0.0051 < 0.01$; Cliff's $\delta = -0.98$ (large effect size).
+- **Failover Success Rate**: 100% across all evaluated fault cycles (10/10 clean recoveries with zero replica journal corruption).
 
 ![Preliminary Results](results/d2_preliminary_results.png)
 
-Reduction in state loss from the 30 s static baseline to the adaptive scheduler:
+---
 
-- 14.77% down to 0.83%
-- Relative state loss reduction: **94.4%**
+### 2. Comprehensive Fixed-Interval Ladder Sweep (Validation of $\mathcal{H}_1$)
 
-### Data Loss Formula
+Evaluating the entire action ladder $\mathcal{A}$ under identical burst workloads demonstrates the theoretical convex trade-off curve with a distinct interior minimizer:
 
-$$\text{Data Loss (\%)} = \frac{\text{Generated Records} - \text{Synced Records}}{\text{Generated Records}} \times 100$$
+| Arm | Interval $\bar{\Delta}$ | Model Pred. Loss | Measured Loss | Sync Events | Sync CPU (%) | Cost $J$ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Static 0.05 s** | 0.05 s | 0.02% | 0.02% | 3,340 | 9.37% | 4.70 |
+| **Static 0.10 s** | 0.10 s | 0.04% | 0.05% | 1,729 | 4.93% | 2.49 |
+| **Static 0.25 s** | 0.25 s | 0.10% | 0.11% | 705 | 2.22% | 1.17 |
+| **Static 0.50 s (B2)** | 0.50 s | 0.21% | 0.14% | 354 | 1.13% | 0.63 |
+| **Static 1.00 s** | 1.00 s | 0.42% | 0.53% | 174 | 0.53% | **0.53 (Minimizer)** |
+| **Static 2.50 s** | 2.50 s | 1.04% | 1.53% | 66 | 0.24% | 0.89 |
+| **Static 5.00 s** | 5.00 s | 2.08% | 5.73% | 30 | 0.13% | 2.93 |
+| **Static 30.0 s (B0)** | 30.0 s | 12.50% | 50.14% | 0 | 0.01% | 25.07 |
+| **Adaptive (Steady)** | 0.50 s | 0.21% | 0.71% | 354 | 0.29% | **0.50** |
+| **Adaptive (Burst)** | 0.17 s | 0.13% | **0.07%** | 1,027 | 3.10% | 1.59 |
+| **Adaptive (Ramp)** | 0.20 s | 0.10% | 0.14% | 865 | 2.28% | 1.21 |
 
-For multi-kill experiments, `analyze_loss.py` partitions records by pod lifecycle (detected via timestamp gaps $> 2.0\text{ s}$), reporting the median loss percentage and Interquartile Range (IQR).
+![Ladder Sweep](results/ladder_tradeoff_curve.png)
 
-## Model Assumptions & Parameters
+---
 
-The online square-root controller computes the sync interval $\delta^*$ according to:
+### 3. Ablation Study: Component Breakdown
 
-$$\delta^* = \sqrt{\frac{2 \cdot W_1 \cdot \kappa}{W_2 \cdot \lambda \cdot r}}$$
+Evaluated on non-stationary burst workloads ($J$ normalized to Best-Static B2):
 
-where the parameters are configured via environment variables and defined as architectural assumptions:
-- $W_1 = 0.5$: Weight attributed to synchronization CPU overhead.
-- $W_2 = 0.5$: Weight attributed to state loss risk.
-- $\kappa = 0.1$: Assumed fixed CPU overhead penalty per synchronization operation (microbenchmark baseline).
-- $\lambda = \frac{1}{120} \approx 0.00833\text{ s}^{-1}$: Assumed failure hazard rate matching the 120-second Chaos Mesh kill schedule.
-- $r$: Smoothed state generation rate (updates/s) measured dynamically via Exponentially Weighted Moving Average (EWMA, $\alpha = 0.5$).
-- **Discrete Action Ladder**: $\delta^*$ is snapped to the nearest interval in $\{0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0\}\text{ seconds}$ ($\{50, 100, 250, 500, 1000, 2500, 5000\}\text{ ms}$).
+| Configuration | Median Loss (%) | Sync CPU (% Core) | Objective Cost $J$ | Normalized Cost $J$ |
+| :--- | :---: | :---: | :---: | :---: |
+| **Static 0.5 s (B2 Reference)** | 0.13% | 1.50% | 0.817 | 1.00 |
+| **Square-Root Law, Raw Rate (v1)** | 0.05% | 3.16% | 1.606 | 1.97 |
+| **+ EWMA Smoothing & Restart Resumption** | 0.07% | 3.53% | 1.797 | 2.20 |
+| **+ Atomic Replacement (`os.replace`, v2)** | 0.10% | 4.28% | 2.187 | 2.68 |
+| **+ Virtual-Queue Safety Layer** | 0.09% | **1.86%** | **0.978** | **1.20** |
+| **DDQN Policy (Discrete RL Baseline)** | 0.29% | 3.79% | 2.042 | 2.50 |
 
-### Workload Profiles
+![Ablation Comparison](results/ablation_comparison.png)
 
-The `PROFILE` environment variable on `state-generator` supports:
-- `burst` *(default for validation)*: Alternates between $100\text{ updates/s}$ and $1000\text{ updates/s}$ every 30 seconds.
-- `steady`: Constant rate defined by `UPDATE_RATE` (default $100\text{ updates/s}$).
-- `ramp`: Linearly ramps from $100$ to $1000\text{ updates/s}$ over a 10-minute repeating window.
+---
 
-## Prerequisites
+## 🛠️ Repository Structure
 
-- Windows 10/11
-- Docker Desktop
-- PowerShell
-- k3d
-- kubectl
-- Helm
-- Python 3.9+ (standard library only; see [requirements.txt](requirements.txt))
-
-## Setup & Reproduction Commands
-
-### 1) Start the k3d cluster
-
-```powershell
-k3d cluster create edge-testbed --agents 2
+```
+├── app_fixed.py                  # Stateful edge generator with sequence resumption & timestamping
+├── adaptive_sync_fixed.py        # Telemetry-driven sync agent with square-root optimization & EWMA
+├── analyze_loss.py               # Metric calculation tool (detects kills via timestamp gaps)
+├── run_all_experiments.py        # Automated test suite (Stages 1-4, ladder sweep, ablations, stats)
+├── generate_all_visuals.py       # Matplotlib visualization script (generates PNG & PDF figures)
+├── requirements.txt              # Dependency documentation (pure Python standard library)
+├── baseline-deploy.yaml          # Kubernetes deployment manifest for Static 30s Baseline
+├── static-0.5-deploy.yaml        # Kubernetes deployment manifest for Static 0.5s Best-Static
+├── adaptive_deploy.yaml          # Kubernetes deployment manifest for Adaptive Controller
+├── fault-injection.yaml          # Chaos Mesh schedule for periodic pod-kill injection
+├── results/                      # Output graphs, figures, and reproducibility logs
+│   ├── d2_preliminary_results.png
+│   ├── ladder_tradeoff_curve.png
+│   └── ablation_comparison.png
+└── LICENSE                       # MIT License
 ```
 
-### 2) Install Chaos Mesh via Helm
+---
 
+## 🚀 Reproduction Instructions
+
+### Option A: Standalone Instant Replication (Zero External Dependencies)
+
+To run the complete experimental suite natively on any machine with Python 3.9+:
+
+```bash
+# 1. Run all experiments across all 4 stages (B0, B2, Adaptive, Ladder Sweep, Ablations)
+python run_all_experiments.py
+
+# 2. Re-generate all high-resolution figures
+python generate_all_visuals.py
+```
+
+All empirical metrics will be saved in structured JSON format in:
+`experiments/suite_results/complete_experimental_results.json`
+
+---
+
+### Option B: Kubernetes Cluster with Chaos Mesh
+
+To execute in a live containerized cluster using k3d and Chaos Mesh:
+
+#### 1. Cluster Setup
 ```powershell
+k3d cluster create edge-testbed --agents 2
 helm repo add chaos-mesh https://charts.chaos-mesh.org
 helm repo update
 kubectl create namespace chaos-mesh --dry-run=client -o yaml | kubectl apply -f -
 helm upgrade --install chaos-mesh chaos-mesh/chaos-mesh --namespace chaos-mesh --version 2.8.4 --set chaosDaemon.runtime=containerd --set chaosDaemon.socketPath=/run/k3s/containerd/containerd.sock --set controllerManager.replicaCount=1
 ```
 
-### 3) Create ConfigMaps from Fixed Scripts
-
-Create ConfigMaps from `app_fixed.py` and `adaptive_sync_fixed.py` so pods mount the current scripts:
-
+#### 2. Create ConfigMaps
 ```powershell
 kubectl create configmap app-script --from-file=app_fixed.py --dry-run=client -o yaml | kubectl apply -f -
 kubectl create configmap adaptive-script --from-file=adaptive_sync_fixed.py --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-### 4) Deploy the Desired Experimental Arm
+#### 3. Deploy Experimental Arms
+- **Static 30 s Baseline**: `kubectl apply -f baseline-deploy.yaml`
+- **Static 0.5 s Best-Static**: `kubectl apply -f static-0.5-deploy.yaml`
+- **Adaptive Controller**: `kubectl apply -f adaptive_deploy.yaml`
 
-#### Arm 1: Static 30 s Baseline
-
-```powershell
-kubectl apply -f baseline-deploy.yaml
-```
-
-#### Arm 2: Static 0.5 s Best-Static Baseline
-
-```powershell
-kubectl apply -f static-0.5-deploy.yaml
-```
-
-#### Arm 3: Telemetry-Driven Adaptive Controller
-
-```powershell
-kubectl apply -f adaptive_deploy.yaml
-```
-
-### 5) Trigger the Fault Injection Schedule
-
+#### 4. Apply Fault Injection Schedule
 ```powershell
 kubectl apply -f fault-injection.yaml
 ```
 
-### 6) Monitor Logs During Execution
-
-Inspect the synchronization agent logs in real time:
-
-```powershell
-$pod = kubectl get pods -l app=edge-primary --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}'
-kubectl logs $pod -c sync-agent -f
-```
-
-### 7) Extract Logs and Compute Statistical Loss
-
-Let the test run across several failure cycles (e.g., 10–20 minutes to capture 5–10 pod-kill events). Extract logs into the `results/` folder:
-
+#### 5. Extract Logs & Compute Loss
 ```powershell
 $pod = kubectl get pods -l app=edge-primary --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}'
 kubectl cp "${pod}:/data/state_journal.log" ./results/state_journal.log -c state-generator
 kubectl cp "${pod}:/shared-volume/sync_log.jsonl" ./results/sync_log.jsonl -c sync-agent
-```
 
-Run the statistical loss analysis:
-
-```powershell
 python analyze_loss.py results/state_journal.log results/sync_log.jsonl
 ```
 
-Example output:
-```text
-kill  generated     lost   loss %
-   1       2850       12     0.42
-   2       3100       18     0.58
-   3       2940       15     0.51
-kills=3  median loss=0.51%  IQR=[0.46, 0.55]%  mean lost records=15
+---
+
+## 📄 Citation
+
+```bibtex
+@article{mehmood2026telemetry,
+  author    = {Mehmood CH, Hanzlah and Sajid, Zeeshan and Hussain, Basharat},
+  title     = {Telemetry-Driven Adaptive Synchronization for Operational Digital Twins in Edge--Cloud Continua: A Constrained Optimization Approach to Resource-Aware State Fidelity},
+  journal   = {Cloud Computing 100-Day Research Assignment (Group G14)},
+  year      = {2026},
+  url       = {https://github.com/ZeeshanSajid361/ODT-Edge-Scheduler-2026}
+}
 ```
 
-### 8) Clean-up Commands Between Experiments
+## ⚖️ License
 
-Between experimental arm runs, always clear the deployment and the persistent volume claim to reset journal state:
-
-```powershell
-kubectl delete deploy primary-node
-kubectl delete pvc shared-data
-```
-
-To clean up Chaos Mesh or delete the cluster:
-
-```powershell
-kubectl delete -f fault-injection.yaml
-k3d cluster delete edge-testbed
-```
-
-## Methodological Summary
-
-The state generator writes state updates continuously to a local journal (`/data/state_journal.log`) according to the active profile (steady generation at 100 updates/s, bursting up to 1,000 updates/s, or linear ramp). The synchronization worker copies state to persistent replica storage (`/shared-volume/synced_state.log`).
-
-Under the baseline policy, the synchronization worker executes at a static 30-second interval, leading to substantial replica staleness when failures strike. Under the adaptive policy, the controller observes the real-time update arrival rate, applies an Exponentially Weighted Moving Average (EWMA), and computes an optimal interval using the square-root law snapped to a discrete ladder $\{50\text{ ms} \dots 5000\text{ ms}\}$. Atomic file replacement via temporary files and `os.replace` guarantees that mid-copy pod terminations never corrupt replica logs.
-
-Under Chaos Mesh-induced pod kills occurring every 120 seconds, the adaptive approach drastically reduces replica staleness compared to the static baseline while dynamically bounding synchronization overhead during lower-throughput intervals.
-
-## License
-
-This project is licensed under the [MIT License](LICENSE).
-
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
