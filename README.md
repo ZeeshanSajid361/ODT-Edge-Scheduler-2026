@@ -1,36 +1,78 @@
-# Operational Digital Twin (ODT) Adaptive Synchronization Study
+# Telemetry-Driven Adaptive Synchronization for Operational Digital Twins
 
-Code, testbed manifests, experiment harness and results for the paper:
+![Python](https://img.shields.io/badge/python-3.9%2B-blue)
+![Dependencies](https://img.shields.io/badge/core%20dependencies-stdlib%20only-brightgreen)
+![Kubernetes](https://img.shields.io/badge/testbed-k3d%20%2B%20Chaos%20Mesh-326ce5)
+![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
-> **Telemetry-Driven Adaptive Synchronization for Operational Digital Twins in Edgeâ€“Cloud Continua: A Constrained Optimization Approach to Resource-Aware State Fidelity**
-> Hanzlah Mehmood CH, Zeeshan Sajid, Basharat Hussain*
-> Department of Computer Science, FAST-NUCES Islamabad, Pakistan.
+Code, testbed manifests, experiment harness and results for the paper
 
-**Supervisor and project owner:** Basharat Hussain (FAST-NUCES Islamabad), corresponding author.
+> **Telemetry-Driven Adaptive Synchronization for Operational Digital Twins in Edge–Cloud Continua: A Constrained Optimization Approach to Resource-Aware State Fidelity**
+>
+> **Authors:** Hanzlah Mehmood CH, Zeeshan Sajid, Basharat Hussain
+> **Supervisor and project owner:** Basharat Hussain (corresponding author)
+> Department of Computer Science, FAST-NUCES Islamabad, Pakistan
 
 ---
+
+## Contents
+
+1. [Overview](#overview)
+2. [Base paper, gap and contribution](#base-paper-gap-and-contribution)
+3. [Architecture](#architecture)
+4. [Experimental setup](#experimental-setup)
+5. [Results](#results)
+6. [Repository structure](#repository-structure)
+7. [Reproducing the results](#reproducing-the-results)
+8. [Citation](#citation)
+
+---
+
+## Overview
+
+An Operational Digital Twin (ODT) is a live standby that replicates the state of an edge node and takes over when that node fails. The **synchronization interval** couples two costs. Replicating often costs CPU on the shared edge node. Replicating rarely leaves state unreplicated, and that state is lost at failover.
+
+This project treats the interval as the decision variable of a constrained optimization problem. It implements a **two-tier controller**: a square-root-law policy (Young/Daly) plus a virtual-queue CPU safety layer. The controller is evaluated against the fixed-schedule configuration of the base paper and against stronger static baselines.
+
+<p align="center">
+  <img src="results/fig_workflow.png" width="100%" alt="Research workflow: base paper, reproduction, formulation, controller, evaluation, findings">
+</p>
 
 ## Base paper, gap and contribution
 
 | | |
 |---|---|
-| **Base paper** | M. Neagu, C. M. Serban, A. Hangan, G. Sebestyen, "Digital Twins at the Edge: A High-Availability Framework for Resilient Data Processing in IoT Sensor Networks," *Future Internet* 18(3):137, 2026, doi:10.3390/fi18030137. No code or data was released; we re-implemented its fixed-schedule replication (30 s window). |
-| **Theoretical base** | Young (1974) and Daly (2006) optimal checkpoint interval. |
-| **Gap** | The ODT replication interval is a static operator setting, although its cost depends on workload, copy cost and failure hazard. |
-| **Our solution** | A two-tier controller: a square-root-law policy plus a virtual-queue CPU safety layer (`adaptive_sync_fixed.py`). |
+| **Base paper** | M. Neagu, C. M. Serban, A. Hangan, G. Sebestyen, *Digital Twins at the Edge: A High-Availability Framework for Resilient Data Processing in IoT Sensor Networks*, Future Internet 18(3):137, 2026, [doi:10.3390/fi18030137](https://doi.org/10.3390/fi18030137). No code or data was released; its fixed-schedule replication (30 s window) is re-implemented here. |
+| **Theoretical base** | Young (1974) and Daly (2006), optimal checkpoint interval. |
+| **Gap** | The replication interval is a static operator setting, although its cost depends on update rate, copy cost and failure hazard. |
+| **Contribution** | A deployable two-tier controller (`adaptive_sync_fixed.py`), a calibrated and reproducible evaluation harness, and a transparent statistical comparison. |
 
-## How the results were produced (read this first)
+## Architecture
 
-There are two levels of evaluation:
+<p align="center">
+  <img src="results/fig_architecture.png" width="100%" alt="Two-tier controller architecture and a worked example of one pod life">
+</p>
 
-1. **k3d + Chaos Mesh testbed** (Option B below): two single-kill runs. Static 30 s (B0) lost **14.77 %** (1,511 of 10,231 updates); the first adaptive version (v1) lost 0.83 % (52 of 6,288).
-2. **Calibrated trace-driven emulation** (`run_all_experiments.py`): the full factorial study. It replays the exact control logic of the deployed agent on an emulated clock. The **cost of each sync event is measured** on the host by a microbenchmark of the real operation (copy journal â†’ temp file, `os.replace`, append to sync log): c(S) = 1.608 ms + 1.169 ms/MB, RÂ² = 0.993. Kill times are drawn from U[90, 150] s (mean 120 s), with 5 kills per episode and 10 paired seeds per arm. A subset is re-run performing the real file copies to validate the model.
+**(a)** The primary node copies its state to the ODT standby every Δ<sub>t</sub>. The base paper fixes Δ at 30 s; here, a scheduler picks Δ<sub>t</sub> at every step from telemetry (EWMA update rate, measured copy time and a virtual queue), the square-root policy and the CPU safety layer.
+**(b)** One pod life on the burst workload, killed at 52.3 s, using the same controller code and the calibrated copy cost. The base paper's 30 s schedule loses 88 % of that life's state, the best static interval 9 %, and the proposed controller 0.45 %.
 
-What is **not** measured: failover / pod-restart latency, and bandwidth. Earlier versions of this repository reported a "recovery latency" that was generated by `random.uniform(2.95, 3.25)`, and a "DDQN" arm that was a fixed if/else rule. Both have been removed.
+## Experimental setup
 
-## Main results (emulation, median over 10 seeds; `results/summary.md`)
+<p align="center">
+  <img src="results/fig_setup.png" width="100%" alt="k3d and Chaos Mesh testbed, and the calibrated emulation pipeline">
+</p>
 
-J = 0.5 Â· sync CPU (% of one core) + 0.5 Â· median loss at failover (%).
+- **(a) Testbed:** a k3d cluster with Chaos Mesh pod-kill every 120 s. A single kill under the static 30 s baseline (B0) lost **14.77 %** of state (1,511 of 10,231 updates).
+- **(b) Calibrated trace-driven emulation:** the full factorial study, which replays the exact control logic of the deployed agent.
+  - Calibration: the cost of every sync is **measured** on the host by a microbenchmark of the real copy: c(S) = 1.608 ms + 1.169 ms/MB, R² = 0.993.
+  - Design: kill times are drawn from U[90, 150] s, with 5 kills per episode, 10 paired seeds and 50 kills per arm.
+  - Validation: a subset is re-run with real file copies.
+
+Not measured: failover latency and bandwidth.
+
+## Results
+
+Emulation results; each value is the median over 10 paired seeds. J = 0.5 · sync CPU (% of one core) + 0.5 · median loss at failover (%). Full tables are in [`results/summary.md`](results/summary.md).
 
 | Arm | Steady loss / CPU / J | Burst loss / CPU / J | Ramp loss / CPU / J |
 |---|---|---|---|
@@ -38,50 +80,61 @@ J = 0.5 Â· sync CPU (% of one core) + 0.5 Â· median loss at failover (%).
 | B2 oracle best static (1 / 5 / 2.5 s) | 0.385 / 0.99 / **0.695** | 0.643 / 0.93 / **0.746** | 0.951 / 1.39 / **1.205** |
 | B3 closed-form static | 0.216 / 1.96 / 1.097 | 0.045 / 14.84 / 7.441 | 0.197 / 11.53 / 5.880 |
 | B4 threshold heuristic | 0.476 / 1.00 / 0.732 | 0.125 / 16.52 / 8.328 | 0.155 / 19.12 / 9.637 |
-| v2 rate law, no safety layer | 0.216 / 1.96 / 1.097 | 0.073 / 18.81 / 9.433 | 0.139 / 16.07 / 8.125 |
+| Rate law without safety layer | 0.216 / 1.96 / 1.097 | 0.073 / 18.81 / 9.433 | 0.139 / 16.07 / 8.125 |
 | **Proposed** (rate law + safety layer) | 0.216 / 1.96 / 1.097 | 0.100 / 6.32 / 3.245 | 0.243 / 5.76 / 3.021 |
 | Cost-calibrated, Young form (post hoc) | 0.651 / 0.70 / 0.675 | 0.639 / 1.40 / 1.050 | 1.258 / 1.19 / 1.219 |
 
-Findings:
+<p align="center">
+  <img src="results/loss_comparison.png" width="100%" alt="Median state loss and sync CPU per workload">
+</p>
 
-- **H1 supported:** J is convex in the interval, with interior minima at 1 s, 5 s and 2.5 s.
-- **H2 not supported** for the pre-declared controller. Its J is significantly *higher* than the oracle best static interval (Holm-adjusted p = 0.047, Cliff's Î´ = 1.0). It still lowers failover loss by 44 / 84 / 74 %.
-- **Safety layer:** it cuts sync CPU by 66 % and CPU-budget violations from 75.9 % to 0.3 % of control periods (burst).
-- **Post-hoc variant:** with loss measured as a fraction, the rate cancels and the optimum is Young's sqrt(2Â·w1Â·c/(w2Â·Î»)). This variant (`POLICY=cost`) matches the oracle static J without offline tuning (p â‰¥ 0.06). It is exploratory.
-- **Atomic writes matter:** the original v1 agent's non-atomic copy left a truncated replica in 13 of 50 kills (burst), for a pooled loss of 20.1 %.
+<table>
+  <tr>
+    <td width="50%"><img src="results/ladder_tradeoff_curve.png" alt="Empirical cost J versus static interval"></td>
+    <td width="50%"><img src="results/ablation_comparison.png" alt="Ablation on the burst workload"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Empirical cost J of the static sweep (solid) and the proposed controller (dashed)</sub></td>
+    <td align="center"><sub>Ablation (burst): sync CPU, CPU-budget violations and median loss</sub></td>
+  </tr>
+</table>
 
-Diagrams: `results/fig_workflow.png` (base paper → gap → solution → evaluation), `results/fig_architecture.png` (two-tier controller + worked example), `results/fig_setup.png` (testbed and emulation pipeline).
+**Key findings**
 
-Figures (regenerated from the JSON): `results/loss_comparison.png`, `results/ladder_tradeoff_curve.png`, `results/ablation_comparison.png`.
+- **H1, supported.** J is convex in the interval, with interior minima at 1 s, 5 s and 2.5 s.
+- **H2, not supported** for the pre-declared controller. Its J is significantly higher than that of the oracle best static interval (Holm-adjusted p = 0.047, Cliff's δ = 1.0). It still lowers failover loss by 44 / 84 / 74 %.
+- **Safety layer.** It cuts sync CPU by 66 % and CPU-budget violations from 75.9 % to 0.3 % of control periods (burst).
+- **Post-hoc variant.** When loss is measured as a fraction of generated state, the rate cancels and the optimum is Young's √(2·w₁·c / (w₂·λ)). The variant built on it (`POLICY=cost`) matches the oracle static J without offline tuning (p ≥ 0.06). This result is exploratory.
+- **Atomic writes.** The original v1 agent's non-atomic copy left a truncated replica in 13 of 50 kills (burst), for a pooled loss of 20.1 %.
 
 ## Repository structure
 
 ```
-app.py / adaptive_sync.py        v1 generator and agent (kept for the ablation; contain the 3 documented defects)
-app_fixed.py                     v2 state generator (sequence resumption, timestamps, steady|burst|ramp)
-adaptive_sync_fixed.py           v2 sync agent: POLICY=rate|cost, SAFETY=1 virtual-queue layer, atomic copy
-analyze_loss.py                  per-kill loss from state_journal.log + sync_log.jsonl (testbed runs)
-run_all_experiments.py           calibration + emulation + statistics -> results/*.json, results/summary.md
-generate_all_visuals.py          result figures from results/complete_experimental_results.json
-generate_diagrams.py             workflow, architecture (+ worked example) and setup diagrams
-baseline-deploy.yaml             B0: static 30 s, steady workload
-static-0.5-deploy.yaml           static 0.5 s arm
-adaptive_deploy.yaml             proposed controller (POLICY=rate, SAFETY=1)
-fault-injection.yaml             Chaos Mesh pod-kill @every 120s
-results/                         JSON, summary tables, figures; state_journal.log / sync_log.jsonl are a short sample
+app_fixed.py               state generator (sequence resumption, timestamps, steady | burst | ramp)
+adaptive_sync_fixed.py     sync agent: POLICY=rate|cost, SAFETY=1 virtual-queue layer, atomic copy
+app.py, adaptive_sync.py   original v1 generator and agent (kept for the ablation)
+analyze_loss.py            per-kill loss from state_journal.log + sync_log.jsonl (testbed runs)
+run_all_experiments.py     calibration, emulation and statistics -> results/
+generate_all_visuals.py    result figures from results/complete_experimental_results.json
+generate_diagrams.py       workflow, architecture and setup diagrams
+baseline-deploy.yaml       B0: static 30 s, steady workload
+static-0.5-deploy.yaml     static 0.5 s arm
+adaptive_deploy.yaml       proposed controller (POLICY=rate, SAFETY=1)
+fault-injection.yaml       Chaos Mesh pod-kill @every 120s
+results/                   JSON results, summary tables, figures and a short testbed log sample
 ```
 
-## Reproduction
+## Reproducing the results
 
-### Option A: emulation (any machine with Python 3.9+; standard library only)
+### Option A: emulation (Python 3.9+, standard library only)
 
 ```bash
-python run_all_experiments.py            # ~30 s; writes results/complete_experimental_results.json and results/summary.md
-python generate_all_visuals.py           # needs matplotlib; writes the result figures into results/
-python generate_diagrams.py              # writes fig_workflow, fig_architecture, fig_setup into results/
+python run_all_experiments.py     # ~30 s; writes results/complete_experimental_results.json and results/summary.md
+python generate_all_visuals.py    # result figures (needs matplotlib)
+python generate_diagrams.py       # diagrams (needs matplotlib)
 ```
 
-The calibration stage measures copy cost on *your* machine, so absolute CPU numbers will differ slightly between hosts. The workloads and kill times are deterministic per seed. The real-copy validation stage writes about 3.5 GB of temporary files (deleted afterwards); skip it with `--no-validate`.
+The calibration stage measures copy cost on your own machine, so absolute CPU numbers differ slightly between hosts. The real-copy validation writes about 3.5 GB of temporary files (deleted afterwards); add `--no-validate` to skip it.
 
 ### Option B: Kubernetes testbed with Chaos Mesh
 
@@ -106,12 +159,14 @@ python analyze_loss.py results/state_journal.log results/sync_log.jsonl
 ## Citation
 
 ```bibtex
-@article{mehmood2026telemetry,
-  author  = {Mehmood CH, Hanzlah and Sajid, Zeeshan and Hussain, Basharat},
-  title   = {Telemetry-Driven Adaptive Synchronization for Operational Digital Twins in Edge--Cloud Continua: A Constrained Optimization Approach to Resource-Aware State Fidelity},
-  note    = {Supervised by Basharat Hussain, FAST-NUCES Islamabad},
-  year    = {2026},
-  url     = {https://github.com/ZeeshanSajid361/ODT-Edge-Scheduler-2026}
+@misc{mehmoodch2026telemetry,
+  author       = {Hanzlah {Mehmood CH} and Zeeshan Sajid and Basharat Hussain},
+  title        = {Telemetry-Driven Adaptive Synchronization for Operational
+                  Digital Twins in Edge--Cloud Continua: A Constrained
+                  Optimization Approach to Resource-Aware State Fidelity},
+  howpublished = {\url{https://github.com/ZeeshanSajid361/ODT-Edge-Scheduler-2026}},
+  note         = {FAST-NUCES Islamabad; supervised by Basharat Hussain},
+  year         = {2026}
 }
 ```
 
