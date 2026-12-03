@@ -1,13 +1,5 @@
-# Cloud Computing Research - Python Requirements
+# app_fixed.py, adaptive_sync_fixed.py, analyze_loss.py and run_all_experiments.py
+# use only the Python 3.9+ standard library.
 #
-# All scripts (app_fixed.py, adaptive_sync_fixed.py, analyze_loss.py)
-# use only Python 3.9+ standard library modules:
-# - json
-# - math
-# - os
-# - shutil
-# - statistics
-# - sys
-# - time
-#
-# No external third-party dependencies are required.
+# Only the figure script needs a third-party package:
+matplotlib>=3.5   # generate_all_visuals.py

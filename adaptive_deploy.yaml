@@ -42,6 +42,12 @@ spec:
           env:
             - name: SYNC_MODE
               value: "adaptive"
+            - name: POLICY         # rate = pre-declared controller; cost = post-hoc Young form
+              value: "rate"
+            - name: SAFETY         # 1 = virtual-queue safety layer on (proposed two-tier controller)
+              value: "1"
+            - name: RHO_MAX
+              value: "0.10"
             - name: STATIC_INTERVAL
               value: "0.5"
             - name: W1

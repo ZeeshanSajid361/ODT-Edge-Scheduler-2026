@@ -38,8 +38,8 @@ spec:
           image: python:3.9-slim
           command: ["python", "-u", "/app_fixed.py"]
           env:
-            - name: PROFILE
-              value: "burst"
+            - name: PROFILE        # B0 reproduction of the base article uses the steady workload
+              value: "steady"
           volumeMounts:
             - name: shared-storage
               mountPath: /data
