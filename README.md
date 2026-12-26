@@ -1,4 +1,4 @@
-# Telemetry-Driven Adaptive Synchronization for Operational Digital Twins
+# When to Sync? Adaptive Replication for Operational Digital Twins under CPU Constraints
 
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![Dependencies](https://img.shields.io/badge/core%20dependencies-stdlib%20only-brightgreen)
@@ -7,10 +7,11 @@
 
 Code, testbed manifests, experiment harness and results for the paper
 
-> **Telemetry-Driven Adaptive Synchronization for Operational Digital Twins in Edge–Cloud Continua: A Constrained Optimization Approach to Resource-Aware State Fidelity**
+> **When to Sync? Adaptive Replication for Operational Digital Twins under CPU Constraints**
 >
-> **Authors:** Hanzlah Mehmood CH, Zeeshan Sajid, Basharat Hussain
-> **Supervisor and project owner:** Basharat Hussain (corresponding author)
+> **Authors:** Hanzlah Mehmood, Zeeshan Sajid, Basharat Hussain, Muhammad Arshad Islam, and Farhan Aadil
+> **Supervisor:** Basharat Hussain
+> **Corresponding author:** Farhan Aadil
 > Department of Computer Science, FAST-NUCES Islamabad, Pakistan
 
 ---
@@ -22,9 +23,10 @@ Code, testbed manifests, experiment harness and results for the paper
 3. [Architecture](#architecture)
 4. [Experimental setup](#experimental-setup)
 5. [Results](#results)
-6. [Repository structure](#repository-structure)
-7. [Reproducing the results](#reproducing-the-results)
-8. [Citation](#citation)
+6. [Revision experiments](#revision-experiments)
+7. [Repository structure](#repository-structure)
+8. [Reproducing the results](#reproducing-the-results)
+9. [Citation](#citation)
 
 ---
 
@@ -68,7 +70,7 @@ This project treats the interval as the decision variable of a constrained optim
   - Design: kill times are drawn from U[90, 150] s, with 5 kills per episode, 10 paired seeds and 50 kills per arm.
   - Validation: a subset is re-run with real file copies.
 
-Not measured: failover latency and bandwidth.
+The original Chaos Mesh evaluation measured loss. The revision adds a separate Kubernetes pod-replacement experiment, described below.
 
 ## Results
 
@@ -104,8 +106,24 @@ Emulation results; each value is the median over 10 paired seeds. J = 0.5 · syn
 - **H1, supported.** J is convex in the interval, with interior minima at 1 s, 5 s and 2.5 s.
 - **H2, not supported** for the pre-declared controller. Its J is significantly higher than that of the oracle best static interval (Holm-adjusted p = 0.047, Cliff's δ = 1.0). It still lowers failover loss by 44 / 84 / 74 %.
 - **Safety layer.** It cuts sync CPU by 66 % and CPU-budget violations from 75.9 % to 0.3 % of control periods (burst).
-- **Post-hoc variant.** When loss is measured as a fraction of generated state, the rate cancels and the optimum is Young's √(2·w₁·c / (w₂·λ)). The variant built on it (`POLICY=cost`) matches the oracle static J without offline tuning (p ≥ 0.06). This result is exploratory.
+- **Post-hoc variant.** When loss is measured as a fraction of generated state, the rate cancels and the optimum is Young's √(2·w₁·c / (w₂·λ)). The variant built on it (`POLICY=cost`) narrowed the cost gap without offline tuning. The exploratory comparison did not test equivalence.
 - **Atomic writes.** The original v1 agent's non-atomic copy left a truncated replica in 13 of 50 kills (burst), for a pooled loss of 20.1 %.
+
+## Revision experiments
+
+The [revision evidence](evidence/) includes per-episode records, bootstrap intervals, a public sensor arrival trace with attribution, and reproducible scripts. These analyses carry the 1-second steady setting into burst and ramp workloads, sweep the synchronization budget from 10% to 0.5%, and replay 4,554 sensor arrivals.
+
+| Kubernetes recovery policy | Successful trials | Median write gap | Median time to observe recovery |
+| --- | ---: | ---: | ---: |
+| Static, 30 s | 5/5 | 683 ms | 2,591 ms |
+| Adaptive | 5/5 | 608 ms | 2,893 ms |
+
+The follow-up used Kubernetes API pod deletion with a one-second grace period on k3d. A replacement writer had to resume from the saved replica within 60 seconds. The write gap measures the interval between the last update before deletion and the first update after recovery. The host observation includes polling and log retrieval. Client routing and cross-node storage failover were outside the experiment.
+
+- [Reproduce the Kubernetes experiment](evidence/kubernetes/README.txt)
+- [Per-trial measurements](evidence/kubernetes/recovery.csv)
+- [Raw trial records](evidence/kubernetes/pod_trials_api-delete.jsonl)
+- [Confidence intervals and effect sizes](evidence/intervals.csv)
 
 ## Repository structure
 
@@ -159,11 +177,9 @@ python analyze_loss.py results/state_journal.log results/sync_log.jsonl
 ## Citation
 
 ```bibtex
-@misc{mehmoodch2026telemetry,
-  author       = {Hanzlah {Mehmood CH} and Zeeshan Sajid and Basharat Hussain},
-  title        = {Telemetry-Driven Adaptive Synchronization for Operational
-                  Digital Twins in Edge--Cloud Continua: A Constrained
-                  Optimization Approach to Resource-Aware State Fidelity},
+@misc{mehmood2026whentosync,
+  author       = {Hanzlah Mehmood and Zeeshan Sajid and Basharat Hussain and Muhammad Arshad Islam and Farhan Aadil},
+  title        = {When to Sync? Adaptive Replication for Operational Digital Twins under CPU Constraints},
   howpublished = {\url{https://github.com/ZeeshanSajid361/ODT-Edge-Scheduler-2026}},
   note         = {FAST-NUCES Islamabad; supervised by Basharat Hussain},
   year         = {2026}
